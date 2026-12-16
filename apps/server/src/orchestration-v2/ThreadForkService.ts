@@ -114,11 +114,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         title: input.title ?? `${input.sourceProjection.thread.title} fork`,
         // The source's title job completes only on the source thread.
         titleRegeneration: null,
-        // Side chats share the parent's worktree, so they start supervised. A CEO side chat runs
-        // unattended and is told to stay read-only.
-        ...(input.sideChat
-          ? { runtimeMode: input.ceo ? ("full-access" as const) : ("approval-required" as const) }
-          : {}),
+        // A side chat keeps the parent's mode. A CEO side chat runs unattended, read-only by instruction.
+        ...(input.sideChat && input.ceo ? { runtimeMode: "full-access" as const } : {}),
         activeProviderThreadId: null,
         lineage: {
           parentThreadId: input.sourceProjection.thread.id,

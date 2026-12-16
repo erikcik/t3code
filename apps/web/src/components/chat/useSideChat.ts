@@ -63,7 +63,7 @@ export function useSideChat(input: {
     const text = prompt?.trim();
     // Send before showing the tab: closing a tab whose side chat has no run deletes it.
     if (text) {
-      // The server asks before edits on a side chat's first turn whatever mode is sent.
+      // The mode is not sent for an existing thread; the side chat keeps its parent's.
       const turn = await startThreadTurn({
         environmentId: threadRef.environmentId,
         input: {
