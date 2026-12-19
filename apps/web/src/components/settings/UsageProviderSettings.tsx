@@ -100,6 +100,9 @@ export function UsageProviderSettings({
                   <span className="break-all">
                     CLI Proxy{source.enabled ? "" : " · Disabled"}
                     {label !== source.url ? ` · ${source.url}` : ""}
+                    {source.hiddenAccounts?.length
+                      ? ` · Hidden: ${source.hiddenAccounts.join(", ")}`
+                      : ""}
                   </span>
                 }
                 control={

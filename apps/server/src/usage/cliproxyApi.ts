@@ -22,6 +22,8 @@ import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageL
 export interface CliproxyHub {
   readonly url: UsageLimitSourceConfig["url"];
   readonly managementKey: string;
+  /** Account emails that are never read or shown (matched case-insensitively). */
+  readonly hiddenAccounts?: ReadonlyArray<string> | undefined;
 }
 
 const AuthFile = Schema.Struct({
@@ -428,8 +430,14 @@ export const makeCliproxyApi = Effect.gen(function* () {
       ),
     );
     // Switched-off accounts still count as the user's accounts, so they are read and marked paused.
+    // Hidden accounts are skipped before any upstream call.
+    const hidden = new Set(hub.hiddenAccounts?.map((email) => email.trim().toLowerCase()));
     return yield* Effect.forEach(
-      accounts.filter((account) => account.provider === "codex" || account.provider === "claude"),
+      accounts.filter(
+        (account) =>
+          (account.provider === "codex" || account.provider === "claude") &&
+          !(account.email && hidden.has(account.email.trim().toLowerCase())),
+      ),
       (account) => readAccount(hub, account),
       { concurrency: 4 },
     );

@@ -486,6 +486,20 @@ describe("CLIProxyAPI built-in management API", () => {
     }),
   );
 
+  it.effect("skips hidden accounts, paused or not, without calling upstream for them", () =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [accounts[0]!, { ...accounts[1]!, email: "Second@Example.com", disabled: true }],
+      });
+      const result = yield* (yield* test.api).readAccounts({
+        ...config,
+        hiddenAccounts: [" second@example.com "],
+      });
+      expect(result.map((account) => account.id)).toEqual(["first.json"]);
+      expect(test.requests.some((request) => request.body?.auth_index === "b")).toBe(false);
+    }),
+  );
+
   it.effect("keeps the same redemption id after an uncertain upstream failure", () =>
     Effect.gen(function* () {
       let attempts = 0;

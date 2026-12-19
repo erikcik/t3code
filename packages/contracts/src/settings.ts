@@ -864,6 +864,8 @@ export const UsageLimitSourceConfig = Schema.Struct({
     secretSetting,
   ),
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Hub account emails to leave out of Limits entirely (matched case-insensitively). */
+  hiddenAccounts: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
 });
 export type UsageLimitSourceConfig = typeof UsageLimitSourceConfig.Type;
 
