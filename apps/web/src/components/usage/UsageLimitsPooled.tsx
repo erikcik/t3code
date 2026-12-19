@@ -48,9 +48,16 @@ import {
   useResetCredit,
 } from "./UsageLimits";
 
-function accountInitials(email: string): string {
-  const [local = "", domain = ""] = email.split("@");
-  return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase() || "?";
+function accountMailbox(email: string): string {
+  return email.split("@")[0]?.trim() || email;
+}
+
+// Initials collide in a pool (three Gmail "EG"s), so chips name the mailbox: a plus
+// alias by its tag, a long name by both ends, where look-alike mailboxes differ.
+function accountShortName(email: string): string {
+  const mailbox = accountMailbox(email);
+  const name = mailbox.split("+").at(-1) || mailbox;
+  return name.length > 10 ? `${name.slice(0, 4)}…${name.slice(-5)}` : name;
 }
 
 function accountHue(email: string): number {
@@ -65,12 +72,10 @@ function AccountChip({ email }: { readonly email: string }) {
   const hue = accountHue(email);
   return (
     <span
-      role="img"
-      aria-label={`Account ${accountInitials(email)}`}
-      className="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-3xs leading-none font-semibold"
+      className="inline-block h-4 min-w-0 truncate rounded-full px-1.5 text-2xs leading-4 font-semibold"
       style={{ backgroundColor: `oklch(0.85 0.08 ${hue})`, color: `oklch(0.35 0.1 ${hue})` }}
     >
-      {accountInitials(email)}
+      {accountShortName(email)}
     </span>
   );
 }
@@ -179,6 +184,7 @@ function SegmentPopover({
       </div>
       <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
         {account.plan ? <Row label="Plan">{account.plan}</Row> : null}
+        {account.paused ? <Row label="Status">Paused in the hub, serves no requests</Row> : null}
         {where ? (
           <Row label={account.environments.length > 0 ? "Signed in" : "Via"}>{where}</Row>
         ) : null}
@@ -359,8 +365,11 @@ function SegmentTriggers({
             ref={segmentRef}
             type="button"
             style={{ gridColumn: index, gridRow: 1, ...paceMark?.gappedTrack }}
-            aria-label={`${account.displayName ?? (account.email ? accountInitials(account.email) : account.driver)}: ${remaining}% left${resetsIn ? `, ${resetsIn}` : ""}${timeLeft === null ? "" : `, ${timeLeft}% of the window left`}${credits ? `, ${credits} reset ${credits === 1 ? "credit" : "credits"} banked` : ""}`}
-            className="relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
+            aria-label={`${account.displayName ?? (account.email ? accountMailbox(account.email) : account.driver)}${account.paused ? " (paused)" : ""}: ${remaining}% left${resetsIn ? `, ${resetsIn}` : ""}${timeLeft === null ? "" : `, ${timeLeft}% of the window left`}${credits ? `, ${credits} reset ${credits === 1 ? "credit" : "credits"} banked` : ""}`}
+            className={cn(
+              "@container/segment relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8",
+              account.paused && "opacity-50",
+            )}
           />
         }
       >
@@ -410,8 +419,10 @@ function SegmentTriggers({
               {remaining}%
             </span>
           ) : null}
-          {resetsIn || credits ? (
-            <span className="ms-auto flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums">
+          {resetsIn || credits || account.paused ? (
+            // A narrow segment keeps the name and percentage; the popover repeats the clock.
+            <span className="ms-auto hidden min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums @[10rem]/segment:flex">
+              {account.paused ? <span className="font-semibold">paused</span> : null}
               {resetsIn?.replace("resets in ", "↻ ") ?? ""}
               {credits ? (
                 <>
@@ -471,6 +482,7 @@ function LegendRow({
       <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
       <span className="shrink-0 font-semibold text-foreground tabular-nums">{remaining}%</span>
       <span className="ms-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground tabular-nums">
+        {account.paused ? <span className="font-semibold text-foreground">paused</span> : null}
         {resetsIn?.replace("resets in ", "↻ ") ?? ""}
         {credits ? (
           <>

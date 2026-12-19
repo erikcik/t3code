@@ -89,6 +89,17 @@ const ClaudeUsage = Schema.Struct({
     ),
   ),
 });
+const ClaudeProfile = Schema.Struct({
+  organization: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        organization_type: Schema.optional(Schema.NullOr(Schema.String)),
+        rate_limit_tier: Schema.optional(Schema.NullOr(Schema.String)),
+        subscription_status: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    ),
+  ),
+});
 const CreditList = Schema.Struct({
   credits: Schema.Array(
     Schema.Struct({
@@ -105,6 +116,30 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeApiResponse = Schema.decodeUnknownEffect(ApiResponse);
 const decodeCreditList = Schema.decodeUnknownEffect(Schema.fromJsonString(CreditList));
 const decodeClaudeUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaudeUsage));
+const decodeClaudeProfile = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaudeProfile));
+
+// Names follow ClaudeProvider's subscription labels: the 20x tier is "Ultra", 5x is "Max".
+function claudeProfilePlanLabel(profile: typeof ClaudeProfile.Type): string | undefined {
+  const organization = profile.organization;
+  const tier =
+    `${organization?.rate_limit_tier ?? ""} ${organization?.organization_type ?? ""}`.toLowerCase();
+  const plan = tier.includes("max_20x")
+    ? "Ultra"
+    : tier.includes("max")
+      ? "Max"
+      : tier.includes("enterprise")
+        ? "Enterprise"
+        : tier.includes("team")
+          ? "Team"
+          : tier.includes("pro")
+            ? "Pro"
+            : tier.includes("free")
+              ? "Free"
+              : undefined;
+  const status = organization?.subscription_status?.trim().toLowerCase();
+  if (!plan) return undefined;
+  return status && status !== "active" ? `${plan} · ${status}` : plan;
+}
 const decodeCodexUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(CodexUsage));
 const isUsageLimitSourceError = Schema.is(UsageLimitSourceError);
 
@@ -280,10 +315,21 @@ export const makeCliproxyApi = Effect.gen(function* () {
       ...(account.id_token?.chatgpt_account_id?.trim()
         ? { workspaceId: account.id_token.chatgpt_account_id.trim() }
         : {}),
+      ...(account.disabled ? { paused: true } : {}),
     };
     const read = Effect.gen(function* () {
       if (account.provider === "claude") {
-        const body = yield* apiCall(hub, account, "https://api.anthropic.com/api/oauth/usage");
+        const [body, plan] = yield* Effect.all(
+          [
+            apiCall(hub, account, "https://api.anthropic.com/api/oauth/usage"),
+            apiCall(hub, account, "https://api.anthropic.com/api/oauth/profile").pipe(
+              Effect.flatMap(decodeClaudeProfile),
+              Effect.map(claudeProfilePlanLabel),
+              Effect.orElseSucceed(() => undefined),
+            ),
+          ],
+          { concurrency: 2 },
+        );
         const usage = yield* decodeClaudeUsage(body);
         const model_scoped = (usage.limits ?? []).flatMap((limit) =>
           limit.kind === "weekly_scoped" && limit.scope?.model && typeof limit.percent === "number"
@@ -305,7 +351,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         };
         return {
           ...base,
-          plan: "Claude Subscription",
+          plan: plan ?? "Claude Subscription",
           usageLimits: claudeUsageResponseToLimits({
             checkedAt,
             response: {
@@ -381,11 +427,9 @@ export const makeCliproxyApi = Effect.gen(function* () {
           : new UsageLimitSourceError({ detail: "The hub could not list accounts." }),
       ),
     );
+    // Switched-off accounts still count as the user's accounts, so they are read and marked paused.
     return yield* Effect.forEach(
-      accounts.filter(
-        (account) =>
-          !account.disabled && (account.provider === "codex" || account.provider === "claude"),
-      ),
+      accounts.filter((account) => account.provider === "codex" || account.provider === "claude"),
       (account) => readAccount(hub, account),
       { concurrency: 4 },
     );

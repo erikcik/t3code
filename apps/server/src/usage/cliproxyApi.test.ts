@@ -346,6 +346,32 @@ describe("CLIProxyAPI built-in management API", () => {
   );
 
   it.effect.each([
+    { tier: "default_claude_max_20x", status: "active", plan: "Ultra" },
+    { tier: "default_claude_max_5x", status: "canceled", plan: "Max · canceled" },
+    { tier: null, status: null, plan: "Claude Subscription" },
+  ])("names a Claude $tier account's plan from its profile", ({ tier, status, plan }) =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [{ ...accounts[0]!, provider: "claude" }],
+        upstream: (request) =>
+          request.url?.endsWith("/api/oauth/profile")
+            ? tier
+              ? {
+                  status: 200,
+                  body: {
+                    organization: { rate_limit_tier: tier, subscription_status: status },
+                  },
+                }
+              : { status: 429, body: {} }
+            : { status: 200, body: { five_hour: { utilization: 10, resets_at: null } } },
+      });
+      const result = yield* (yield* test.api).readAccounts(config);
+      expect(result[0]?.plan).toBe(plan);
+      expect(result[0]?.usageLimits.windows.map((window) => window.id)).toEqual(["five_hour"]);
+    }),
+  );
+
+  it.effect.each([
     {
       name: "spend budget",
       budget: {
@@ -443,15 +469,20 @@ describe("CLIProxyAPI built-in management API", () => {
     }),
   );
 
-  it.effect("skips disabled accounts and rejects redemption on them", () =>
+  it.effect("reads disabled accounts as paused and rejects redemption on them", () =>
     Effect.gen(function* () {
       const test = fixture({ accounts: [{ ...accounts[0]!, disabled: true }] });
       const api = yield* test.api;
-      expect(yield* api.readAccounts(config)).toEqual([]);
+      const result = yield* api.readAccounts(config);
+      expect(result.map((account) => [account.id, account.paused])).toEqual([["first.json", true]]);
+      expect(result[0]?.usageLimits.windows).toMatchObject([{ usedPercent: 78 }]);
+      const readCalls = test.requests.length;
       expect((yield* api.consume(config, "first.json", "credit").pipe(Effect.result))._tag).toBe(
         "Failure",
       );
-      expect(test.requests.every((request) => request.path.endsWith("/auth-files"))).toBe(true);
+      expect(
+        test.requests.slice(readCalls).every((request) => request.path.endsWith("/auth-files")),
+      ).toBe(true);
     }),
   );
 

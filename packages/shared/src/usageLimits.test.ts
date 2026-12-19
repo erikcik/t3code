@@ -861,6 +861,7 @@ describe("pools", () => {
           accentColor: undefined,
           environments: [],
           sourceLabel: null,
+          paused: false,
           redeem: null,
           limits: {
             checkedAt,
@@ -906,6 +907,7 @@ describe("pooled account columns", () => {
     accentColor: undefined,
     environments: [],
     sourceLabel: "Hub",
+    paused: false,
     redeem: null,
     limits: { checkedAt: "2026-09-03T11:00:00.000Z", windows },
   });
@@ -1059,6 +1061,22 @@ describe("pooled account columns", () => {
     expect(pool!.windows[1]!.members.map((member) => member.account.key)).toEqual(["b", "c"]);
     expect(pool!.windows[1]!.remainingPercent).toBe(40);
     expect(pool!.windows[1]!.resets.map((reset) => reset.restoresPercent)).toEqual([40, 20]);
+  });
+
+  it("shows paused accounts last without counting them toward what the pool has left", () => {
+    const [pool] = collectLimitPools(
+      [
+        { ...account("paused", [{ ...weekly, usedPercent: 20 }]), paused: true },
+        account("a", [{ ...weekly, usedPercent: 100 }]),
+        account("b", [{ ...weekly, usedPercent: 40 }]),
+      ],
+      now,
+    );
+    expect(keys(pool!)).toEqual([["a", "b", "paused"]]);
+    expect(pool!.windows[0]!.remainingPercent).toBe(30);
+    expect(pool!.windows[0]!.resets.map((reset) => reset.member.account.key)).not.toContain(
+      "paused",
+    );
   });
 
   it("falls back to weekly resets when no account reports a session", () => {
