@@ -5,7 +5,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
@@ -168,4 +168,82 @@ it("keeps a docked picker open after a pick and hands focus to that model's effo
   await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   await expect.element(search).not.toBeInTheDocument();
+});
+
+it("widens the list from its free edge and keeps the width for the next open", async () => {
+  const storageKey = "t3code.modelPickerListWidth";
+  localStorage.removeItem(storageKey);
+  using _restore = { [Symbol.dispose]: () => localStorage.removeItem(storageKey) };
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1280, 800);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const instanceId = ProviderInstanceId.make("codex");
+  const name = "DeepSeek V4.1 Flash 1214 Abliterated Uncensored Thinking Extended";
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  await using screen = await render(
+    <div style={{ position: "fixed", right: 40, bottom: 40 }}>
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={instanceId}
+        model="long"
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={new Map([[instanceId, [{ slug: "long", name }]]])}
+        triggerAriaLabel="Choose model"
+        popupAlign="end"
+        onInstanceModelChange={() => {}}
+        effortColumn={<span>Levels</span>}
+      />
+    </div>,
+  );
+  const trigger = screen.getByRole("button", { name: "Choose model" });
+  await trigger.click();
+  const option = page.getByRole("option", { name: new RegExp(name) });
+  await expect.element(option).toBeVisible();
+  const cutOff = () => {
+    const label = option.element().querySelector(".truncate")!;
+    return label.scrollWidth > label.clientWidth;
+  };
+  await vi.waitFor(() => expect(cutOff()).toBe(true));
+
+  const handle = page.getByRole("separator", { name: "Resize model list" });
+  const list = () => handle.element().parentElement!.getBoundingClientRect();
+  // The popup scales in while it opens.
+  await vi.waitFor(() => expect(list().width).toBe(360));
+  const before = list();
+  // Synthetic drag events have no active browser pointer to capture.
+  using _capture = vi.spyOn(handle.element(), "setPointerCapture").mockImplementation(() => {});
+  const pointer = { bubbles: true, pointerId: 1, button: 0 };
+  const drag = (type: string, clientX: number) =>
+    act(() => handle.element().dispatchEvent(new PointerEvent(type, { ...pointer, clientX })));
+  await drag("pointerdown", before.left);
+  await drag("pointermove", before.left - 300);
+  await drag("pointerup", before.left - 300);
+
+  await vi.waitFor(() => {
+    expect(list().width).toBe(660);
+    expect(list().right).toBeCloseTo(before.right, 0);
+    expect(cutOff()).toBe(false);
+  });
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(handle).not.toBeInTheDocument();
+  await trigger.click();
+  await vi.waitFor(() => expect(list().width).toBe(660));
 });

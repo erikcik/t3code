@@ -249,6 +249,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const picker = (
     <ModelPickerContent
       searchInputRef={searchInputRef}
+      // The popup grows away from the edge it is aligned to.
+      resizeEdge={props.popupAlign === "end" ? "left" : "right"}
       environmentId={props.environmentId}
       activeInstanceId={activeInstanceId}
       model={props.model}
@@ -423,6 +425,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         className="before:hidden"
         padding="none"
         touchBackdrop
+        fitContent
       >
         {props.effortColumn ? (
           <DockedPickerContext value={{ modelLabel: triggerTitle }}>

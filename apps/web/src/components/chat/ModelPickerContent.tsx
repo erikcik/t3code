@@ -18,11 +18,13 @@ import {
   useEffectEvent,
   useLayoutEffect,
   useRef,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from "react";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
+import { RightPanelResizeHandle } from "../preview/RightPanelResizeHandle";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
 import {
   modelPickerLegacySectionKey,
@@ -53,6 +55,7 @@ import {
   useToggleEnvironmentModelFavorite,
 } from "~/hooks/useSettings";
 import { announce } from "~/lib/announce";
+import { RESIZABLE_WIDTH_PROPERTY, useResizableWidth } from "~/hooks/useResizableWidth";
 import { cn } from "~/lib/utils";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import { TooltipProvider } from "../ui/tooltip";
@@ -167,6 +170,12 @@ const MODEL_LIST_ESTIMATED_ITEM_SIZE = 32;
 const ROW_UNITS = 8;
 const ROW_SEPARATOR_UNITS = 0.5;
 const LIST_CHROME_UNITS = 15.5;
+
+const LIST_MIN_WIDTH = 360;
+const LIST_MAX_WIDTH = 960;
+// Window width the list leaves free: a margin, plus the effort column when docked.
+const WINDOW_MARGIN = 32;
+const EFFORT_COLUMN_WIDTH = 192;
 
 function ModelListSeparator() {
   return <div className="h-0.5" />;
@@ -364,6 +373,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   searchInputRef: RefObject<HTMLInputElement | null>;
   /** Sits beside an effort column: fills the shared row, and stacks above it on narrow screens. */
   docked?: boolean;
+  /** The edge that drags to widen the list; the popup stays put on the other one. */
+  resizeEdge: "left" | "right";
   /** Right at the end of the search text moves into the popup's effort column. */
   onFocusEffort?: () => void;
   /** Closes the list column, inside the popup's fixed height. */
@@ -383,9 +394,26 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const [searchQuery, setSearchQuery] = useState("");
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
+  const widthReserve = WINDOW_MARGIN + (props.docked ? EFFORT_COLUMN_WIDTH : 0);
+  const [windowWidth] = useState(() => window.innerWidth);
+  const listMaxWidth = Math.max(
+    LIST_MIN_WIDTH,
+    Math.min(LIST_MAX_WIDTH, windowWidth - widthReserve),
+  );
+  const { width: listWidth, handlers: resizeHandlers } = useResizableWidth({
+    storageKey: "t3code.modelPickerListWidth",
+    defaultWidth: LIST_MIN_WIDTH,
+    minWidth: LIST_MIN_WIDTH,
+    maxWidth: listMaxWidth,
+    edge: props.resizeEdge,
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this picker's mount to global keydown handlers
   useLayoutEffect(() => registerModelPickerContent(), []);
   const highlightedModelKeyRef = useRef<string | null>(null);
+  const widthVars: Record<string, string> = {
+    [RESIZABLE_WIDTH_PROPERTY]: `${listWidth}px`,
+    "--picker-reserve": `${widthReserve}px`,
+  };
   const { favorites } = useEnvironmentModelPreferences(props.environmentId);
   const activeEntry = props.instanceEntries.find(
     (entry) => entry.instanceId === props.activeInstanceId,
@@ -839,18 +867,21 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <div
         ref={pickerContentRef}
         className={cn(
-          "relative flex w-screen max-w-90 flex-row overflow-hidden",
-          props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
+          "relative flex w-screen flex-row overflow-hidden sm:w-[min(var(--resizable-width),calc(100vw_-_var(--picker-reserve)))]",
+          props.docked ? "max-sm:h-56 max-sm:w-full" : "max-h-86.5 max-sm:max-w-90",
         )}
         // Docked, the popup sets the height; a minimum here would overflow short windows.
         style={
-          props.docked
-            ? undefined
-            : isSearching
-              ? { height: searchHeight }
-              : {
-                  minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * 86.5))`,
-                }
+          {
+            ...widthVars,
+            ...(props.docked
+              ? {}
+              : isSearching
+                ? { height: searchHeight }
+                : {
+                    minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * 86.5))`,
+                  }),
+          } as CSSProperties
         }
         data-model-picker-content="true"
       >
@@ -1078,6 +1109,18 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             {props.listFooter}
           </div>
         </Combobox>
+        <RightPanelResizeHandle
+          handlers={resizeHandlers}
+          label="Resize model list"
+          aria-valuenow={listWidth}
+          aria-valuemin={LIST_MIN_WIDTH}
+          aria-valuemax={listMaxWidth}
+          // Inside the edge: this container clips its overflow.
+          className={cn(
+            "w-1.5 max-sm:hidden",
+            props.resizeEdge === "left" ? "left-0" : "right-0 left-auto",
+          )}
+        />
       </div>
     </TooltipProvider>
   );
