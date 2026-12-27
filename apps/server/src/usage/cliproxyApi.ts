@@ -32,6 +32,8 @@ const AuthFile = Schema.Struct({
   provider: Schema.String,
   email: Schema.optional(Schema.String),
   disabled: Schema.optional(Schema.Boolean),
+  status: Schema.optional(Schema.String),
+  status_message: Schema.optional(Schema.String),
   id_token: Schema.optional(
     Schema.Struct({
       chatgpt_account_id: Schema.optional(Schema.String),
@@ -142,6 +144,33 @@ function claudeProfilePlanLabel(profile: typeof ClaudeProfile.Type): string | un
   if (!plan) return undefined;
   return status && status !== "active" ? `${plan} · ${status}` : plan;
 }
+// The hub's status message can quote upstream bodies, so it is only matched, never shown.
+export function hubAccountIssue(
+  account: Pick<typeof AuthFile.Type, "status" | "status_message">,
+): { readonly label: string; readonly detail: string } | undefined {
+  if (account.status?.trim().toLowerCase() !== "error") return undefined;
+  const message = account.status_message ?? "";
+  if (/oauth_not_allowed_for_organization|not allowed for this organization/i.test(message)) {
+    return {
+      label: "blocked",
+      detail: "Its organization does not allow this sign-in, so the hub cannot use it.",
+    };
+  }
+  if (/payment_required|past_due|payment|billing/i.test(message)) {
+    return {
+      label: "payment failed",
+      detail: "The subscription payment failed, so the hub cannot use it until it is paid.",
+    };
+  }
+  if (/refresh token|invalid_grant|unauthorized|revoked|expired/i.test(message)) {
+    return {
+      label: "signed out",
+      detail: "Its sign-in expired. Sign it in to the hub again to use it.",
+    };
+  }
+  return { label: "error", detail: "The hub reports an error for this account and skips it." };
+}
+
 const decodeCodexUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(CodexUsage));
 const isUsageLimitSourceError = Schema.is(UsageLimitSourceError);
 
@@ -310,6 +339,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     account: typeof AuthFile.Type,
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    const issue = hubAccountIssue(account);
     const base = {
       id: account.id,
       driver: ProviderDriverKind.make(account.provider === "codex" ? "codex" : "claudeAgent"),
@@ -318,6 +348,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         ? { workspaceId: account.id_token.chatgpt_account_id.trim() }
         : {}),
       ...(account.disabled ? { paused: true } : {}),
+      ...(issue ? { issue } : {}),
     };
     const read = Effect.gen(function* () {
       if (account.provider === "claude") {
@@ -410,6 +441,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
     return yield* read.pipe(
       Effect.orElseSucceed(() => ({
         ...base,
+        // An account the hub holds still belongs on the page when its usage cannot be read.
+        issue: issue ?? {
+          label: "no data",
+          detail: "The hub could not read this account's usage.",
+        },
         usageLimits: makeUnavailableUsageLimits({
           checkedAt,
           reason: "probeFailed",

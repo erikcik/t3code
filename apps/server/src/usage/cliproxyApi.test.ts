@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 
-import { makeCliproxyApi } from "./cliproxyApi.ts";
+import { hubAccountIssue, makeCliproxyApi } from "./cliproxyApi.ts";
 
 const config = {
   kind: "cliproxy",
@@ -485,6 +485,52 @@ describe("CLIProxyAPI built-in management API", () => {
       ).toBe(true);
     }),
   );
+
+  it.effect("keeps accounts the hub cannot use, with a reason and no raw hub message", () =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [
+          accounts[0]!,
+          {
+            ...accounts[1]!,
+            status: "error",
+            status_message: "unauthorized (refresh token invalid)",
+          } as never,
+        ],
+        upstream: (request) =>
+          request.auth_index === "b"
+            ? { status: 401, body: { error: "secret upstream detail" } }
+            : {
+                status: 200,
+                body: {
+                  plan_type: "pro",
+                  rate_limit: { secondary_window: { used_percent: 10, reset_at: 4070908800 } },
+                },
+              },
+      });
+      const result = yield* (yield* test.api).readAccounts(config);
+      expect(result.map((account) => [account.id, account.issue?.label])).toEqual([
+        ["first.json", undefined],
+        ["second.json", "signed out"],
+      ]);
+      expect(JSON.stringify(result)).not.toContain("refresh token invalid");
+      expect(JSON.stringify(result)).not.toContain("secret upstream detail");
+    }),
+  );
+
+  it.each([
+    ["unauthorized (refresh token invalid)", "signed out"],
+    ['{"error":{"details":{"error_code":"oauth_not_allowed_for_organization"}}}', "blocked"],
+    ["payment_required", "payment failed"],
+    ["something new", "error"],
+  ])("labels hub error %s as %s", (status_message, label) => {
+    expect(hubAccountIssue({ status: "error", status_message })?.label).toBe(label);
+  });
+
+  it("reports no issue for active or disabled accounts", () => {
+    expect(hubAccountIssue({ status: "active", status_message: "" })).toBeUndefined();
+    expect(hubAccountIssue({ status: "disabled" })).toBeUndefined();
+  });
 
   it.effect("skips hidden accounts, paused or not, without calling upstream for them", () =>
     Effect.gen(function* () {

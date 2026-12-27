@@ -63,6 +63,15 @@ export const UsageLimitSourceAccount = Schema.Struct({
   workspaceId: Schema.optional(TrimmedNonEmptyString),
   /** The hub holds this account but has it switched off, so it serves no requests. */
   paused: Schema.optional(Schema.Boolean),
+  /** The hub holds this account but cannot use it (signed out, blocked, payment failed…). */
+  issue: Schema.optional(
+    Schema.Struct({
+      /** A few words for the bar, e.g. "signed out". */
+      label: TrimmedNonEmptyString,
+      /** One sentence for the popover: what is wrong and how to fix it. */
+      detail: TrimmedNonEmptyString,
+    }),
+  ),
   usageLimits: ServerProviderUsageLimits,
 });
 export type UsageLimitSourceAccount = typeof UsageLimitSourceAccount.Type;

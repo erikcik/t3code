@@ -496,6 +496,61 @@ describe("pools", () => {
     );
   });
 
+  it("keeps hub accounts it cannot read, without redemption, and never over a good read", () => {
+    const later = "2026-09-03T12:30:00.000Z";
+    const broken = {
+      id: "broken.json",
+      driver: claude,
+      email: "broken@example.com",
+      issue: { label: "signed out", detail: "Sign it in again." },
+      usageLimits: {
+        checkedAt: later,
+        windows: [],
+        unavailable: { reason: "probeFailed" as const },
+        resetCredits: { availableCount: 1, nextCreditId: "c" },
+      },
+    };
+    const unread = {
+      id: "unread.json",
+      driver: claude,
+      email: "unread@example.com",
+      usageLimits: {
+        checkedAt: later,
+        windows: [],
+        unavailable: { reason: "probeFailed" as const },
+      },
+    };
+    const good = {
+      id: "good.json",
+      driver: claude,
+      email: "broken@example.com",
+      usageLimits: { checkedAt, windows: [window] },
+    };
+    const input = (accounts: ReadonlyArray<typeof broken | typeof unread | typeof good>) =>
+      new Map([
+        [
+          EnvironmentId.make("env-a"),
+          {
+            ...laptop,
+            serverConfig: { providers: [], usageLimitSources: [{ ...source, accounts }] },
+          },
+        ],
+      ]);
+    expect(
+      collectLimitAccounts(input([broken, unread])).map((account) => [
+        account.key,
+        account.issue?.label,
+        account.redeem,
+      ]),
+    ).toEqual([
+      ["hub:broken.json", "signed out", null],
+      ["hub:unread.json", "no data", null],
+    ]);
+    const [merged] = collectLimitAccounts(input([good, broken]));
+    expect(merged?.issue).toBeNull();
+    expect(merged?.limits.windows).toHaveLength(1);
+  });
+
   it("does not give old credits the timestamp of a newer window-only read", () => {
     const snapshots = [
       { checkedAt, windows: [window], resetCredits: { availableCount: 2 } },
@@ -862,6 +917,7 @@ describe("pools", () => {
           environments: [],
           sourceLabel: null,
           paused: false,
+          issue: null,
           redeem: null,
           limits: {
             checkedAt,
@@ -908,6 +964,7 @@ describe("pooled account columns", () => {
     environments: [],
     sourceLabel: "Hub",
     paused: false,
+    issue: null,
     redeem: null,
     limits: { checkedAt: "2026-09-03T11:00:00.000Z", windows },
   });
@@ -1077,6 +1134,25 @@ describe("pooled account columns", () => {
     expect(pool!.windows[0]!.resets.map((reset) => reset.member.account.key)).not.toContain(
       "paused",
     );
+  });
+
+  it("keeps accounts the hub cannot use, after paused ones, out of what the pool has left", () => {
+    const broken = {
+      ...account("broken", []),
+      issue: { label: "signed out", detail: "Sign it in again." },
+    };
+    const [pool] = collectLimitPools(
+      [
+        broken,
+        { ...account("paused", [{ ...weekly, usedPercent: 20 }]), paused: true },
+        account("a", [{ ...weekly, usedPercent: 40 }]),
+      ],
+      now,
+    );
+    expect(pool!.accounts.map((member) => member.key)).toEqual(["a", "paused", "broken"]);
+    expect(keys(pool!)).toEqual([["a", "paused", null]]);
+    expect(pool!.windows[0]!.columns[2]!.account.issue?.label).toBe("signed out");
+    expect(pool!.windows[0]!.remainingPercent).toBe(60);
   });
 
   it("falls back to weekly resets when no account reports a session", () => {

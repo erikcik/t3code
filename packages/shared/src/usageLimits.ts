@@ -249,6 +249,8 @@ export interface LimitAccount {
   readonly sourceLabel: string | null;
   /** Every source that reports this account has it switched off. */
   readonly paused: boolean;
+  /** The hub holds this account but cannot use it; shown with its reason instead of a bar. */
+  readonly issue: { readonly label: string; readonly detail: string } | null;
   readonly redeem: {
     readonly environmentId: EnvironmentId;
     readonly input: ProviderConsumeResetCreditInput;
@@ -292,7 +294,12 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       accounts.set(key, next);
       return;
     }
-    const fresher = Date.parse(next.limits.checkedAt) > Date.parse(previous.limits.checkedAt);
+    // A report with windows beats an unreadable one, however fresh the failure.
+    const readable = (account: LimitAccount) => account.limits.windows.length > 0;
+    const fresher =
+      readable(next) !== readable(previous)
+        ? readable(next)
+        : Date.parse(next.limits.checkedAt) > Date.parse(previous.limits.checkedAt);
     const environments = [
       ...previous.environments,
       ...next.environments.filter(
@@ -319,6 +326,8 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
       paused: previous.paused && next.paused,
+      // Usable through any report means usable.
+      issue: previous.issue && next.issue ? winner.issue : null,
       redeem:
         hubRedeems.get(key)?.redeem ??
         (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem)),
@@ -352,6 +361,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         environments: [{ environmentId, label }],
         sourceLabel: null,
         paused: false,
+        issue: null,
         redeem: { environmentId, input: { instanceId: provider.instanceId } },
         limits: provider.usageLimits,
       });
@@ -364,7 +374,12 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         ? `${presentation.entry.target.label} · ${source.label}`
         : source.label;
       for (const account of source.accounts) {
-        if (limitsNotice(account.usageLimits) !== null) continue;
+        // Accounts the hub holds stay on the page even when unusable, with their reason.
+        const notice = limitsNotice(account.usageLimits);
+        // An account without subscription limits has nothing to show; a failed read does.
+        if (!account.issue && account.usageLimits.unavailable?.reason === "unsupported") continue;
+        const issue =
+          account.issue ?? (notice === null ? null : { label: "no data", detail: notice });
         const key = `${source.id}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
         merge(resolveKey(account) ?? key, {
           key,
@@ -376,8 +391,9 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           environments: [],
           sourceLabel,
           paused: account.paused === true,
+          issue,
           redeem:
-            !account.paused && account.usageLimits.resetCredits?.nextCreditId
+            !account.paused && !issue && account.usageLimits.resetCredits?.nextCreditId
               ? {
                   environmentId,
                   input: {
@@ -500,13 +516,18 @@ export function collectLimitPools(
     };
     const sorted = [...members].sort(
       (left, right) =>
-        Number(left.paused) - Number(right.paused) ||
+        accountRank(left) - accountRank(right) ||
         orderReset(left) - orderReset(right) ||
         accountSortName(left).localeCompare(accountSortName(right)) ||
         left.key.localeCompare(right.key),
     );
     return { driver, accounts: sorted, windows: poolWindows(sorted, now) };
   });
+}
+
+// Usable accounts first, then switched-off ones, then ones the hub cannot use at all.
+function accountRank(account: LimitAccount): number {
+  return account.issue ? 2 : account.paused ? 1 : 0;
 }
 
 function accountSortName(account: LimitAccount): string {
@@ -581,8 +602,8 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
     const memberByAccount = new Map(members.map((member) => [member.account.key, member]));
     const first = members[0]!.window;
     const id = members[0]!.account.driver === "codex" ? key : first.id;
-    // Paused accounts serve nothing, so only active ones make up what the pool has left.
-    const active = members.filter((member) => !member.account.paused);
+    // Paused or broken accounts serve nothing, so only active ones make up what the pool has left.
+    const active = members.filter((member) => !member.account.paused && !member.account.issue);
     const counted = active.length > 0 ? active : members;
     const usedPercent = counted.reduce((sum, m) => sum + m.window.usedPercent, 0) / counted.length;
     // Judge pace only for windows with reset clocks; others add spend without elapsed time.
@@ -866,7 +887,7 @@ export function collectProviderUsageLimits(
       accounts.push({
         id: `${source.id}:${account.id}`,
         driver: account.driver,
-        label: `${source.label} · ${hubAccountName(account)}${account.paused ? " (paused)" : ""}`,
+        label: `${source.label} · ${hubAccountName(account)}${account.issue ? ` (${account.issue.label})` : account.paused ? " (paused)" : ""}`,
         sourceLabel: "CLI Proxy",
         ...(!account.paused && account.usageLimits.resetCredits?.nextCreditId
           ? {

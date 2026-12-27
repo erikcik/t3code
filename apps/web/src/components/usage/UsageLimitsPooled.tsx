@@ -147,16 +147,17 @@ function SegmentPopover({
   onRedeem,
 }: {
   readonly account: LimitAccount;
-  readonly window: LimitPoolMember["window"];
+  /** Null for an account the hub cannot use and has no reading for. */
+  readonly window: LimitPoolMember["window"] | null;
   readonly reset: LimitPoolWindow["resets"][number] | undefined;
   readonly now: number;
   readonly redeem: ReturnType<typeof useResetCredit> | null;
   readonly onRedeem: () => void;
 }) {
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
-  const remaining = remainingPercent(window);
-  const timeLeft = paceRemainingPercent(window, now);
-  const resetsIn = formatResetsIn(window, now);
+  const remaining = window ? remainingPercent(window) : null;
+  const timeLeft = window ? paceRemainingPercent(window, now) : null;
+  const resetsIn = window ? formatResetsIn(window, now) : null;
   const where =
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
@@ -184,24 +185,33 @@ function SegmentPopover({
       </div>
       <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
         {account.plan ? <Row label="Plan">{account.plan}</Row> : null}
-        {account.paused ? <Row label="Status">Paused in the hub, serves no requests</Row> : null}
+        {account.issue ? (
+          <Row label="Status">
+            <span className="font-semibold">Can't be used: {account.issue.label}</span>
+            <span className="block text-muted-foreground">{account.issue.detail}</span>
+          </Row>
+        ) : account.paused ? (
+          <Row label="Status">Paused in the hub, serves no requests</Row>
+        ) : null}
         {where ? (
           <Row label={account.environments.length > 0 ? "Signed in" : "Via"}>{where}</Row>
         ) : null}
       </div>
-      <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
-        <Row label="Left">{remaining}%</Row>
-        {window.resetsAt ? (
-          <Row label="Resets">
-            {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now)}
-            {resetsIn ? ` · ${resetsIn.replace("resets in ", "in ")}` : ""}
-          </Row>
-        ) : null}
-        {timeLeft !== null ? <Row label="Even pace">{timeLeft}% left by now</Row> : null}
-        {reset && reset.restoresPercent > 0 ? (
-          <Row label="Restores">+{reset.restoresPercent}% of pool</Row>
-        ) : null}
-      </div>
+      {window && remaining !== null ? (
+        <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
+          <Row label="Left">{remaining}%</Row>
+          {window.resetsAt ? (
+            <Row label="Resets">
+              {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now)}
+              {resetsIn ? ` · ${resetsIn.replace("resets in ", "in ")}` : ""}
+            </Row>
+          ) : null}
+          {timeLeft !== null ? <Row label="Even pace">{timeLeft}% left by now</Row> : null}
+          {reset && reset.restoresPercent > 0 ? (
+            <Row label="Restores">+{reset.restoresPercent}% of pool</Row>
+          ) : null}
+        </div>
+      ) : null}
       {credits && redeem ? (
         <div className="border-t border-border/60 pt-2.5 text-muted-foreground">
           <span className="flex items-center gap-3">
@@ -228,6 +238,8 @@ function SegmentPopover({
  * it currently describes.
  */
 type SegmentPayload = Omit<Parameters<typeof SegmentPopover>[0], "now" | "onRedeem">;
+/** A segment with a reading, so it has a bar. */
+type MeteredPayload = SegmentPayload & { readonly window: LimitPoolMember["window"] };
 const SegmentPopoverContext = createContext<ReturnType<
   typeof PopoverCreateHandle<SegmentPayload>
 > | null>(null);
@@ -245,16 +257,18 @@ function ActiveSegmentPopover({
   readonly pools: readonly LimitPool[];
   readonly now: number;
 }) {
-  const available = pools.some((pool) =>
-    displayLimitWindows(pool).some((window) =>
-      window.members.some(
-        (member) =>
-          member.account.key === payload.account.key &&
-          member.window.id === payload.window.id &&
-          member.window.kind === payload.window.kind &&
-          Boolean(member.account.redeem) === Boolean(payload.redeem),
+  const available = pools.some(
+    (pool) =>
+      pool.accounts.some((account) => account.key === payload.account.key && account.issue) ||
+      displayLimitWindows(pool).some((window) =>
+        window.members.some(
+          (member) =>
+            member.account.key === payload.account.key &&
+            member.window.id === payload.window?.id &&
+            member.window.kind === payload.window?.kind &&
+            Boolean(member.account.redeem) === Boolean(payload.redeem),
+        ),
       ),
-    ),
   );
   // The trigger is gone, so the popup has nothing to anchor to: an exit transition would
   // slide it to the viewport origin. Unmount it outright, which also clears Base UI's
@@ -340,7 +354,7 @@ function SegmentTriggers({
   now,
   index,
   showAccountName,
-}: SegmentPayload & {
+}: MeteredPayload & {
   readonly refillPercent: number;
   readonly color: string;
   readonly now: number;
@@ -348,7 +362,7 @@ function SegmentTriggers({
   readonly showAccountName: boolean;
 }) {
   const popover = use(SegmentPopoverContext) ?? undefined;
-  const payload: SegmentPayload = { account, window, reset, redeem };
+  const payload: MeteredPayload = { account, window, reset, redeem };
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
   const [segmentRef, paceMark] = usePaceMark(timeLeft);
@@ -368,7 +382,7 @@ function SegmentTriggers({
             aria-label={`${account.displayName ?? (account.email ? accountMailbox(account.email) : account.driver)}${account.paused ? " (paused)" : ""}: ${remaining}% left${resetsIn ? `, ${resetsIn}` : ""}${timeLeft === null ? "" : `, ${timeLeft}% of the window left`}${credits ? `, ${credits} reset ${credits === 1 ? "credit" : "credits"} banked` : ""}`}
             className={cn(
               "@container/segment relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8",
-              account.paused && "opacity-50",
+              (account.paused || account.issue) && "opacity-50",
             )}
           />
         }
@@ -419,10 +433,14 @@ function SegmentTriggers({
               {remaining}%
             </span>
           ) : null}
-          {resetsIn || credits || account.paused ? (
+          {resetsIn || credits || account.paused || account.issue ? (
             // A narrow segment keeps the name and percentage; the popover repeats the clock.
             <span className="ms-auto hidden min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums @[10rem]/segment:flex">
-              {account.paused ? <span className="font-semibold">paused</span> : null}
+              {account.issue ? (
+                <span className="font-semibold">{account.issue.label}</span>
+              ) : account.paused ? (
+                <span className="font-semibold">paused</span>
+              ) : null}
               {resetsIn?.replace("resets in ", "↻ ") ?? ""}
               {credits ? (
                 <>
@@ -452,7 +470,7 @@ function LegendRow({
   now,
   index,
 }: {
-  readonly payload: SegmentPayload;
+  readonly payload: MeteredPayload;
   readonly color: string;
   readonly now: number;
   readonly index: number;
@@ -482,7 +500,11 @@ function LegendRow({
       <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
       <span className="shrink-0 font-semibold text-foreground tabular-nums">{remaining}%</span>
       <span className="ms-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground tabular-nums">
-        {account.paused ? <span className="font-semibold text-foreground">paused</span> : null}
+        {account.issue ? (
+          <span className="font-semibold text-foreground">{account.issue.label}</span>
+        ) : account.paused ? (
+          <span className="font-semibold text-foreground">paused</span>
+        ) : null}
         {resetsIn?.replace("resets in ", "↻ ") ?? ""}
         {credits ? (
           <>
@@ -501,6 +523,67 @@ function LegendRow({
         ) : null}
       </span>
     </PopoverTrigger>
+  );
+}
+
+/** An account the hub holds but cannot use, with no reading: name and reason, no bar. */
+function IssueSegment({
+  account,
+  index,
+}: {
+  readonly account: LimitAccount;
+  readonly index: number;
+}) {
+  const popover = use(SegmentPopoverContext) ?? undefined;
+  const payload: SegmentPayload = { account, window: null, reset: undefined, redeem: null };
+  const issue = account.issue!;
+  const name =
+    account.displayName ?? (account.email ? accountMailbox(account.email) : account.driver);
+  return (
+    <>
+      <PopoverTrigger
+        handle={popover}
+        payload={payload}
+        openOnHover
+        render={
+          <button
+            type="button"
+            style={{ gridColumn: index, gridRow: 1 }}
+            aria-label={`${name}: can't be used, ${issue.label}`}
+            className="@container/segment relative h-5 min-w-0 cursor-pointer rounded-md border border-dashed border-border bg-transparent text-start opacity-70 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
+          />
+        }
+      >
+        <span
+          aria-hidden
+          className="absolute inset-0 flex items-center justify-center text-3xs leading-none font-semibold text-muted-foreground tabular-nums @2xl/pool:hidden"
+        >
+          {index}
+        </span>
+        <div className="relative hidden h-full min-w-0 items-center gap-1.5 overflow-hidden px-2 text-xs @2xl/pool:flex">
+          <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
+          <span className="ms-auto hidden min-w-0 items-center overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs font-semibold whitespace-nowrap text-foreground @[8rem]/segment:flex">
+            {issue.label}
+          </span>
+        </div>
+      </PopoverTrigger>
+      <PopoverTrigger
+        handle={popover}
+        payload={payload}
+        style={{ gridColumn: "1 / -1", gridRow: index + 1 }}
+        render={<Button variant="ghost" size="compact" />}
+        className="min-w-0 @2xl/pool:hidden"
+      >
+        <span className="relative inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-dashed border-border text-3xs leading-none font-semibold text-muted-foreground tabular-nums">
+          <span className="sr-only">Segment </span>
+          {index}
+        </span>
+        <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
+        <span className="ms-auto shrink-0 text-2xs font-semibold text-foreground">
+          {issue.label}
+        </span>
+      </PopoverTrigger>
+    </>
   );
 }
 
@@ -533,6 +616,8 @@ function PoolBar({
               index={position + 1}
               showAccountName={pool.columns.length > 1}
             />
+          ) : member.account.issue ? (
+            <IssueSegment key={member.account.key} account={member.account} index={position + 1} />
           ) : null,
         )}
       </div>
@@ -581,6 +666,26 @@ function PoolWindowCard({
   );
 }
 
+/** How many of the pool's accounts serve requests, and why the rest don't. */
+function PoolAccountSummary({ pool }: { readonly pool: LimitPool }) {
+  if (pool.accounts.length < 2) return null;
+  const usable = pool.accounts.filter((account) => !account.paused && !account.issue).length;
+  const others = pool.accounts.filter((account) => account.paused || account.issue);
+  return (
+    <p className="-mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      <span className="font-medium text-foreground tabular-nums">
+        {usable} of {pool.accounts.length} accounts usable
+      </span>
+      {others.map((account) => (
+        <span key={account.key} className="inline-flex min-w-0 items-center gap-1">
+          <AccountName account={account} className="min-w-0" />
+          <span>{account.issue?.label ?? "paused"}</span>
+        </span>
+      ))}
+    </p>
+  );
+}
+
 function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
@@ -597,6 +702,7 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
         />
         {label}
       </h2>
+      <PoolAccountSummary pool={pool} />
       {windows.map((window) => {
         const details = pool.driver === "cursor" ? cursorUsageWindowDetails(window.id) : undefined;
         return (
