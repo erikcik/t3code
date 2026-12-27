@@ -1,4 +1,5 @@
 import { liveShellEnvironmentIdsAtom } from "../state/shell";
+import { armRenameOnEnter, disarmRenameOnEnter } from "~/lib/renameOnEnter";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
@@ -1545,6 +1546,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const startThreadRename = (threadRef: ScopedThreadRef, title: string) => {
     if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
+    // Otherwise the Enter that commits this title would restart the rename.
+    disarmRenameOnEnter();
     setRenamingThreadRef(threadRef);
     setRenamingTitle(title);
   };
@@ -1595,6 +1598,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return;
     }
     navigateToThread(threadRef);
+    if (isMobile) return;
+    armRenameOnEnter(threadKey, () => {
+      const thread = readThreadShell(threadRef);
+      if (thread) startThreadRename(threadRef, thread.title);
+    });
   };
 
   // Snapshot navigation before partition mutation; background parks use a null plan.

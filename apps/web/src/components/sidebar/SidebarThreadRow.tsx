@@ -620,6 +620,7 @@ function ThreadRenameInput(props: {
   return (
     <input
       autoFocus
+      data-thread-rename
       value={props.title}
       dir="auto"
       aria-label="Thread title"
@@ -854,7 +855,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const handleKeyDown = (event: ReactKeyboardEvent) => {
     if (event.target !== event.currentTarget) return;
     if (
-      event.key === "F2" &&
+      // Enter opens a thread; on the one already open it renames, like a file in Finder.
+      (event.key === "F2" || (event.key === "Enter" && props.isRouteThread && !event.repeat)) &&
       !isRenaming &&
       readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
     ) {

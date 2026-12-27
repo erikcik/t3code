@@ -30,6 +30,9 @@ Tab moves through each thread and its buttons. Up and Down also move between thr
 without opening them; Enter opens the focused thread or toggles a group. Right and Left
 expand and collapse groups. `F2` renames the focused thread.
 
+To rename the open thread, click it in the sidebar and press Enter before anything else, or
+focus it and press Enter. Enter saves the new title and Escape cancels.
+
 Press `Shift+F10` or the Context Menu key to open the focused thread's menu. Use the arrow
 keys to move through it, Enter to choose, and Escape to close it.
 

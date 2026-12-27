@@ -1,4 +1,5 @@
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import { isRenamingThread } from "~/lib/renameOnEnter";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -2126,7 +2127,7 @@ export default function ChatView(props: ChatViewProps) {
     if (embedded || !activeThread?.id || terminalUiState.terminalOpen) return;
     const frame = window.requestAnimationFrame(() => {
       // chat.pickProject opens a new draft with its project picker focused.
-      if (!isDraftProjectPickerOpen()) focusComposerStable();
+      if (!isDraftProjectPickerOpen() && !isRenamingThread()) focusComposerStable();
     });
     return () => {
       window.cancelAnimationFrame(frame);
