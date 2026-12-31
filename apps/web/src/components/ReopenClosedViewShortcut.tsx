@@ -50,6 +50,8 @@ const PREVIEW_FORWARDED_COMMANDS = [
   "rightPanel.toggle",
   "rightPanel.toggleMaximized",
   "preview.focusUrl",
+  "thread.recentNext",
+  "thread.recentPrevious",
 ] as const;
 
 const isGlobalPullRequests = (ref: ScopedThreadRef) =>

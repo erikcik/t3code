@@ -689,6 +689,16 @@ describe("PreviewManager", () => {
         );
         expect(focus).toHaveBeenCalledOnce();
         expect(send).toHaveBeenCalledTimes(2);
+        // The app must hold focus to hear the modifier's release.
+        yield* manager.setForwardedShortcuts([
+          { command: "thread.recentNext", shortcut: parseKeybindingShortcut("ctrl+tab")! },
+        ]);
+        beforeInput(
+          { preventDefault } as never,
+          { ...key, meta: false, control: true, key: "Tab", shift: false } as never,
+        );
+        expect(focus).toHaveBeenCalledTimes(2);
+        expect(send).toHaveBeenLastCalledWith("desktop:menu-action", "thread.recentNext");
         send.mockClear();
         yield* manager.setForwardedShortcuts([{ command: "view.reopenClosed", shortcut }]);
 

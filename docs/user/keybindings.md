@@ -161,6 +161,12 @@ seconds after the latest action. Right after an action, the shortcut works even
 in a text field such as the composer. Once you type or press another key, the
 field gets its own undo back. Terminals always keep their native shortcut.
 
+`thread.recentNext` (`ctrl+tab` by default) switches between your five most recently used
+threads in the desktop app. Tap it to return to the previous thread. Hold Ctrl to see the
+list, press Tab to move down, and release Ctrl to open the selected thread. `thread.recentPrevious`
+(`ctrl+shift+tab`) moves up, and Escape cancels. Browsers keep these keys for their own
+tabs, so choose another shortcut and remove the `isDesktop` condition to use them there.
+
 `navigation.back` (`mod+[` by default) and `navigation.forward` (`mod+]`) move
 through the pages you have visited, like a browser's back and forward buttons.
 
